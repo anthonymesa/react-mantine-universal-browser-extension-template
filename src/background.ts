@@ -13,3 +13,12 @@ browser.runtime.onInstalled.addListener(() => {
 browser.runtime.onConnect.addListener(() => {
     console.log('connect');
 });
+
+browser.runtime.onMessage.addListener(
+  (msg: any, _sender: any, sendResponse: any) => {
+    if (msg?.type === "SUBMIT") {
+      sendResponse({ ok: true });
+    }
+    return true;
+  }
+)
