@@ -4,7 +4,9 @@ const CopyPlugin = require("copy-webpack-plugin")
 
 module.exports = {
     entry: {
-        index: "./src/index.tsx"
+        popup: "./src/popup.tsx",
+        options: "./src/options.tsx",
+        background: "./src/background.ts"
     },
     mode: "production",
     module: {
@@ -21,29 +23,27 @@ module.exports = {
                 exclude: /node_modules/,
             },
             {
-                exclude: /node_modules/,
                 test: /\.css$/i,
                 use: [
                     "style-loader",
                     "css-loader"
-                ]
-
+                ],
             },
         ],
     },
     plugins: [
         new CopyPlugin({
             patterns: [
-                { from: "manifest.json", to: "../manifest.json" },
+                { from: "manifest.json", to: "manifest.json" },
             ],
         }),
-        ...getHtmlPlugins(["index"]),
+        ...getHtmlPlugins(["popup", "options"]),
     ],
     resolve: {
         extensions: [".tsx", ".ts", ".js"],
     },
     output: {
-        path: path.join(__dirname, "dist/js"),
+        path: path.join(__dirname, "dist"),
         filename: "[name].js",
     },
 };
