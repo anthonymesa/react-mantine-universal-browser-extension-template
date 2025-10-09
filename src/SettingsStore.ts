@@ -10,7 +10,7 @@ interface AuthDetails {
   password: string
 }
 
-const defaultSettingsForm: SettingsForm = {
+export const defaultSettingsForm: SettingsForm = {
   targetUrl: '',
   applyMethod: ApplyMethod.TAB,
   auth: {

@@ -1,26 +1,21 @@
-import { ActionIcon, Button, Center, Group, List, Loader, Modal, ScrollArea, Stack, Text, ThemeIcon } from "@mantine/core";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ActionIcon, Box, Button, Card, Center, Container, Divider, Group, List, Loader, Modal, ScrollArea, Stack, Text, ThemeIcon } from "@mantine/core";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 //@ts-ignore
 import browser from 'webextension-polyfill';
 import { ConnectionStatus, usePopupStore } from "./PopupStore";
-import { isSettings, SettingsForm, useSettingsStore } from "./SettingsStore";
+import { defaultSettingsForm, isSettings, SettingsForm, useSettingsStore } from "./SettingsStore";
 import SettingsModal from "./SettingsModal";
 import styled from "styled-components";
 import { FiMenu, FiTarget } from "react-icons/fi";
 import { BackendMsg } from "./background";
 
-const scale = 2;
-const ww = 10 * scale;
-const wh = 16.18 * scale;
+const SCALE = 2;
+const GR = 1.618;
 
-const StatusBannerContainer = styled(Group)`
-  background: grey;
-`
+const w = 10;
 
-const StatusText = styled(Text)`
-  flex-grow: 1;
-  font-size: extra-small;
-`
+const ww = w * SCALE;
+const wh = ww * GR;
 
 const iconColors = {
   [ConnectionStatus.LOADING]: 'blue',
@@ -35,7 +30,7 @@ function ConnectionStatusWidget() {
 
   const StatusStateIcon = () => (
     p.connectionStatus === ConnectionStatus.LOADING 
-      ? <Loader size='sm'/>
+      ? <Loader size='sm' color='white'/>
       //@ts-ignore
       : <ThemeIcon size='sm' color={iconColors[p.connectionStatus]}><FiTarget /></ThemeIcon>
     )
@@ -51,7 +46,7 @@ function MenuButton() {
   const s = useSettingsStore();
 
   return (
-    <ActionIcon variant="filled" h={`1rem`} onClick={s.toggleModal}>
+    <ActionIcon variant='transparent' color='white' h={`1rem`} onClick={s.toggleModal}>
       {/* @ts-ignore */}
       <FiMenu />
     </ActionIcon>
@@ -64,13 +59,11 @@ function StatusBanner() {
   const timer = useRef<number | null>(0);
 
   const handleConnectionStatusResponse = (res: any) => {
-    p.setConnectionStatus(res?.status);
-    p.setStatusMsg(res?.message ?? '');
+    p.setConnectionStatus(res?.status, res?.message ? `: ${res.message}` : '');
   }
 
   const handleConnectionStatusError = (e: Error) => {
-    p.setConnectionStatus(ConnectionStatus.UNAVAILABLE);
-    p.setStatusMsg(`: ${e?.message ?? 'Unknown error'}`);
+    p.setConnectionStatus(ConnectionStatus.UNAVAILABLE, `: ${e?.message ?? 'Unknown error'}`);
   }
 
   const handleConnectionStatusFinally = () => {
@@ -86,39 +79,41 @@ function StatusBanner() {
     .finally(handleConnectionStatusFinally);
 
   async function getStatus() {
-    p.setConnectionStatus(ConnectionStatus.LOADING);
+    p.setConnectionStatus(ConnectionStatus.LOADING, '');
     getConnectionStatus();
   };
 
   useEffect(() => {
-    getStatus();
+    if (s.settings.targetUrl) getStatus();
     return () => { 
       if (timer.current) clearTimeout(timer.current); 
     };
   }, [s.settings]);
 
   return (
-    <StatusBannerContainer p='1rem'>
+    <Group 
+      preventGrowOverflow={true} 
+      style={{ 
+        background: "gray" 
+      }}
+      py='xs'
+      px='md'
+      bg={"rgb(45 196 237)"}
+    >
       <ConnectionStatusWidget />
-      <StatusText>
-        {`${p.connectionStatus}${p.statusMsg}`}
-      </StatusText>
+      <Text 
+        size="sm" 
+        c="white"
+        style={{ 
+          flexGrow: "1" 
+        }}
+      >
+        { `${p.connectionStatus}${p.statusMsg}` }
+      </Text>
       <MenuButton />
-    </StatusBannerContainer>
+    </Group>
   )
 }
-
-const LogWindow = styled(ScrollArea.Autosize)`
-  flex-grow: 1;
-`
-
-const LogList = styled(List)`
-  padding-left: 0;
-`
-
-const LogItem = styled(List.Item)`
-  font-style: italic;
-`
 
 function PopupContent() {
   const p = usePopupStore();
@@ -148,10 +143,17 @@ function PopupContent() {
 
   const addHandleLogUpdateListener = () => browser.runtime.onMessage.addListener(handleLogUpdate);
   const removeHandleLogUpdateListener = () => browser.runtime.onMessage.removeListener(handleLogUpdate);
-  const loadStateFromStore = () => browser.storage.local.get(null).then((values) => s.setSettingsForm(values as SettingsForm));  
+  const loadStateFromStore = () => browser.storage.local.get(null).then((values) => {
+    if (!isSettings(values)) {
+      p.appendLog('New store. Initializing...');
+      s.setSettingsForm(defaultSettingsForm);
+      return;
+    }
+    s.setSettingsForm(values as SettingsForm)
+  });  
 
   useEffect(() => {
-    p.appendLog('Initializing...');
+    p.appendLog('Loading...')
     loadStateFromStore().then(() => {
       p.appendLog('Done.')
     })
@@ -165,20 +167,77 @@ function PopupContent() {
   return (
     <>
       <SettingsModal />
-      <StatusBanner />
-      <Stack justify="flex-end" p='1rem' w={`${ww}rem`} h={`${wh}rem`}>
-        <LogWindow>
-          <LogList>
-            { p.log.map((each, idx) => (
-              <LogItem key={idx}>{each}</LogItem>
-            ))}
-          </LogList>
-        </LogWindow>
-        <Center>
-          <Button loading={p.applyingCookies} onClick={handleApplyCookies}>
-            Apply Cookies
-          </Button>
-        </Center>
+      <Stack
+        p={0}
+        m={0}
+        gap={0}
+        w={`${ww}rem`} 
+        h={`${wh}rem`}
+      >
+        <StatusBanner />
+        <Stack 
+          justify="flex-end" 
+          // p='1rem' 
+          gap={0}
+          bg={"rgb(37, 50, 74)"}
+          style={{ 
+            flexGrow: 1 
+          }}
+        >
+          <Card
+            withBorder
+            shadow="sm"
+            m='xs'
+            style={{ 
+              flexGrow: 1 
+            }}
+            py={0}
+            px='xs'
+          >
+            <ScrollArea.Autosize>
+              <List 
+                pl={0}
+                styles={{
+                  itemLabel: {
+                    width: '100%',
+                  },
+                  itemWrapper: {
+                    width: '100%',
+                  }
+                }}
+              >
+                { p.log.map((each, idx) => (
+                  <List.Item 
+                  key={idx}
+                  >
+                    <Divider 
+                      my={0} 
+                      labelPosition='center' 
+                      label={each.split(' ').shift()}
+                      />
+                    <Text 
+                      size="xs" 
+                      fs="italic"
+                    >
+                      {each.split(' ').slice(1).join(' ')}
+                    </Text>
+                  </List.Item>
+                ))}
+              </List>
+            </ScrollArea.Autosize>
+          </Card>
+          <Center
+            pb='xs'
+            >
+            <Button 
+              loading={p.applyingCookies} 
+              onClick={handleApplyCookies}
+              color={"rgb(45 196 237)"}
+              >
+              Apply Cookies
+            </Button>
+          </Center>
+        </Stack>
       </Stack>
     </>
   );

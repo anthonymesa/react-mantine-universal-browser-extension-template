@@ -2,6 +2,8 @@
 import browser from 'webextension-polyfill';
 import { ConnectionStatus } from './PopupStore';
 import { SettingsForm } from './SettingsStore';
+//@ts-ignore
+import psl from 'psl';
 
 export enum BackendMsg {
   APPLY_COOKIES = 'applycookies',
@@ -32,69 +34,104 @@ browser.runtime.onConnect.addListener(() => {
 
 const appendLog = (s: string) => browser.runtime.sendMessage({ type: BackendMsg.UPDATE_LOG, entry: s });
 
-function waitForTabCompleteOrTimeout(ourTabId: number) {
-  return browser.tabs.get(ourTabId)
-    .then((t) => new Promise<void>((res, rej) => {
-      let settled = false; // guard against more than one completed status update
-
-      const timer = setTimeout(() => {
-        cleanup();
-        rej(new Error(`Could not resolve ${t.url} in time.`));
-      }, 4000);
-
-      function cleanup() {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        browser.webNavigation.onCompleted.removeListener(tabUpdatedListener)
-      }
-
-      const tabUpdatedListener: Parameters<typeof browser.webNavigation.onCompleted.addListener>['0'] = (args) => {
-        if (args.tabId === t.id && t.url === args.url) {
-          cleanup();
-          appendLog('Login page ready.')
-          res();
-        }
-      }
-
-      browser.webNavigation.onCompleted.addListener(tabUpdatedListener);
-    }));
-}
-
-function waitForTabComplete(t: browser.Tabs.Tab) {
-  appendLog('Opening login page in new tab...');
-  return waitForTabCompleteOrTimeout(t.id as number)
-}
-
-function openBrowserTabAt(targetUrl: string) {
-  const openLoginTab = () => browser.tabs.create({ url: targetUrl, active: false }) // enable true to show login procedure
-  
-  appendLog('Starting cookie retrieval process...')
-  return openLoginTab()
-    .then(waitForTabComplete)
-}
-
-function submitLoginForm() {
-  appendLog('Submitting login form.')
-}
+type OnUpdatedTabsListenerArgs = Parameters<Parameters<typeof browser.tabs.onUpdated.addListener>[0]>;
+type OnNetworkErrorListenerArgs =  Parameters<Parameters<typeof browser.webNavigation.onErrorOccurred.addListener>[0]>
+type OnNetworkCompletedListenerArgs = Parameters<Parameters<typeof browser.webNavigation.onCompleted.addListener>[0]>
+type TabLoadingStatus = 'loading' | 'complete';
 
 const stringExists = (v: any): v is string => typeof v === 'string' && v.length !== 0;
+const validStatus = (v: any): v is TabLoadingStatus => (typeof v === 'string')
 
+function waitUntil(check: () => boolean, interval = 50) {
+  return new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (check()) {
+        clearInterval(timer);
+        resolve(null);
+      }
+    }, interval);
+  });
+}
 // listen for when the user chooses to begin the process to apply 
 // cookies to the browser. 
 //@ts-ignore
-const applyCookiesListener: browser.Runtime.OnMessageListenerCallback = (msg: BrowserMessage, _sender: any, sendResponse: any) => {
+const applyCookiesListener: browser.Runtime.OnMessageListenerCallback = async (msg: BrowserMessage, _sender: any, sendResponse: any) => {
   const targetUrl = msg?.settings?.targetUrl;
-
-  if (stringExists(targetUrl)) {
-    openBrowserTabAt(targetUrl)
-      .then(submitLoginForm)
-      .finally(() => sendResponse({}))
-    return true;
-  } else {
-    appendLog('No Target URL set. Set Live Environment URL in settings panel.');
+  
+  // early return if targetUrl invalid
+  if (!stringExists(targetUrl)) {
+    appendLog(`Please set 'Live Environment URL' in settings.`);
     return false;
   }
+
+  appendLog('Fetching cookies...')
+  
+  // Instance a new tab
+  let newTab: browser.Tabs.Tab;
+  try {
+    appendLog(`Opening new tab at ${targetUrl}.`);
+    newTab = await browser.tabs.create({ url: targetUrl, active: false });
+  } catch (e: any) {
+    appendLog(e.message);
+    return false;
+  }
+  
+  const cleanupTab = () => {
+    browser.tabs.remove(newTab.id as number);
+  }
+    
+  let networkCallComplete = false;
+  let tabLoadingComplete = false;
+  let networkCallError = false;
+  let networkCallErrorMsg = '';
+  let updatedListener = (...[id, options]: OnUpdatedTabsListenerArgs) => {
+    const status = options?.status;
+    if (id !== newTab.id || !validStatus(status) || status !== 'complete') return;
+    tabLoadingComplete = true;
+  }
+  
+  let networkErrorListener = (...[details]: OnNetworkErrorListenerArgs) => {
+    if (details.tabId !== newTab.id) return;
+    //@ts-ignore
+    networkCallErrorMsg = details.error;
+    networkCallError = true;
+  }
+
+  let networkCompleteListener = (...[details]: OnNetworkCompletedListenerArgs) => {
+    if (details.tabId !== newTab.id) return;
+    networkCallComplete = true;
+  }
+
+  const cleanupListeners = () => {
+    browser.tabs.onUpdated.removeListener(updatedListener);
+    browser.webNavigation.onErrorOccurred.removeListener(networkErrorListener);
+    browser.webNavigation.onCompleted.removeListener(networkCompleteListener);
+  }
+
+  const networkFilter = { url: [{ hostContains: psl.parse(targetUrl).domain }] };
+  try {
+    browser.tabs.onUpdated.addListener(updatedListener);
+    browser.webNavigation.onErrorOccurred.addListener(networkErrorListener, networkFilter);
+    browser.webNavigation.onCompleted.addListener(networkCompleteListener, networkFilter)
+    await waitUntil(() => networkCallError || (tabLoadingComplete && networkCallComplete));
+    
+    if (networkCallError) throw new Error(networkCallErrorMsg);
+    appendLog('Success.');
+    cleanupListeners();
+  } catch (e: any) {
+    appendLog(`Could not reach ${targetUrl} because ${e.message.split('_').slice(1).join(' ')}`)
+    cleanupListeners();
+    cleanupTab();
+    return false;
+  }
+  
+  appendLog('Submitting login form.')
+
+  // more work
+
+  cleanupTab();
+  sendResponse({});
+  return true;
 }
 
 //@ts-ignore
@@ -120,7 +157,6 @@ const connectionStatusListener: browser.Runtime.OnMessageListenerCallback = (msg
 
   return true;
 }
-
 
 //@ts-ignore
 const onMessageListener: browser.Runtime.OnMessageListenerCallback = (msg: BrowserMessage, _sender, sendResponse) => {

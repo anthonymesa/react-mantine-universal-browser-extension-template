@@ -14,24 +14,24 @@ interface PopupState {
   applyingCookies: boolean;
   statusMsg: string,
   log: string[];
-  setConnectionStatus: (v: ConnectionStatus) => void;
+  setConnectionStatus: (s: ConnectionStatus, m: string) => void;
   setApplyingCookies: (v: boolean) => void;
   appendLog: (v: string) => void;
   clearLog: () => void;
-  setStatusMsg: (v: string) => void
 }
 
 const logPrefix = () => {
-  return `${(new Date()).toLocaleTimeString('en-US')}: `;
+  // get the time without the am/pm
+  return `${(new Date()).toLocaleTimeString('en-US').split(' ')[0]}: `;
 }
 
 export const usePopupStore = create<PopupState>((set) => ({
   logHeight: 0,
-  connectionStatus: ConnectionStatus.LOADING,
+  connectionStatus: ConnectionStatus.UNAVAILABLE,
   applyingCookies: false,
   log: [],
   statusMsg: '',
-  setConnectionStatus: (v) => set((state) => ({ connectionStatus: v })),
+  setConnectionStatus: (s, m) => set((state) => ({ connectionStatus: s, statusMsg: m })),
   setApplyingCookies: (v) => set((state) => ({ applyingCookies: v })),
   appendLog: (v) => set((state) => {
     const update = state.log;
@@ -41,6 +41,5 @@ export const usePopupStore = create<PopupState>((set) => ({
     }
   }),
   clearLog: () => set((state) => ({ log: [] })),
-  setStatusMsg: (v: string) => set((state) => ({ statusMsg: v }))
 }))
 

@@ -1,18 +1,25 @@
-import { Button, Center, Modal, NumberInput, PasswordInput, Select, Stack, TagsInput, TextInput } from "@mantine/core";
+import { Button, Center, Divider, Modal, NumberInput, PasswordInput, ScrollArea, Select, Stack, TagsInput, TextInput } from "@mantine/core";
 import { ApplyMethod, SettingsForm, useSettingsStore } from "./SettingsStore";
 import { useForm } from "@mantine/form";
 import isUrlHttp from "is-url-http";
 import browser from "webextension-polyfill";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 function SettingsModal() {
   const s = useSettingsStore();
- 
+  
+  const innerShadow = '0px 0px 0.5rem -0.25rem gray'
+  const [ shadow, setShadow ] = useState({ top: '', bottom: innerShadow})
+
   const form = useForm<typeof s.settings>({
     mode: 'uncontrolled',
     initialValues: s.settings,
     validate: {
-      targetUrl: (v) => (isUrlHttp(v) ? null : 'Invalid URL'),
+      targetUrl: (v) => (
+        !/(http|https)/.test(v)
+          ? 'HTTP protocol required'
+          : isUrlHttp(v) ? null : 'Invalid URL'
+      ),
     },
   });
 
@@ -22,63 +29,109 @@ function SettingsModal() {
 
   const saveToLocalStorage = (v: SettingsForm) => browser.storage.local.set(v);
 
+  const scrollWidth = '0.25rem'
+  const stackPadding = 'md'
+
   return (
-    <Modal opened={s.opened} onClose={s.toggleModal} title="Settings">
-      <Stack>
-        <form onSubmit={form.onSubmit((values) => {
-          s.setSettingsForm(values);
-          saveToLocalStorage(values);
-          s.toggleModal();
-        })} >
-          <Stack>
-            <TextInput 
-              label="Live environment URL" 
-              placeholder="e.g. 'https://mcube00.tcgdigital.com'"
-              key={form.key('targetUrl')}
-              {...form.getInputProps('targetUrl')}
-            />
-            <TextInput 
-              label="Username"
-              placeholder="e.g. 'admin'"
-              key={form.key('auth.username')}
-              {...form.getInputProps('auth.username')}
-            />
-            <PasswordInput
-              label="Password"
-              placeholder="e.g. 'somePassword1'"
-              key={form.key('auth.password')}
-              {...form.getInputProps('auth.password')}
-            />
-            <TagsInput 
-              label= "Cookie names"
-              placeholder="Press enter to add cookie key"
-              key={form.key('cookieKeys')}
-              {...form.getInputProps('cookieKeys')}
-            />
-            <Select 
-              label="Cookie application method"
-              data={[
-                { label: 'Current Tab', value: ApplyMethod.TAB },
-                { label: 'Fixed URL', value: ApplyMethod.URL, disabled: true }
-              ]}
-              allowDeselect={false}
-              key={form.key('applyMethod')}
-              {...form.getInputProps('applyMethod')}
-            />
-            <NumberInput
-              label= "Refresh (ms)"
-              placeholder="e.g. '3000' <-- 3s"
-              key={form.key('refresh')}
-              {...form.getInputProps('refresh')}
-            />
+    <Modal 
+      opened={s.opened} 
+      onClose={s.toggleModal} 
+      title="Settings"
+      fullScreen
+      styles={{
+        body: {
+          padding: 0
+        },
+        header: {
+          boxShadow: shadow.top,
+        }
+      }}
+    >
+        <form 
+          onSubmit={form.onSubmit((values) => {
+            s.setSettingsForm(values);
+            saveToLocalStorage(values);
+            s.toggleModal();
+          })}
+        >
+          <Stack 
+            gap={0}
+            h='calc(calc(var(--modal-size) + 1rem) + 1px)'
+          >
+            <ScrollArea
+              flex={1}
+              scrollbarSize={scrollWidth}
+              styles={{
+                scrollbar: {
+                  right: `calc(calc(var(--mantine-spacing-${stackPadding}) / 2) - calc(${scrollWidth} / 2))`
+                }
+              }}
+              onScrollPositionChange={() => setShadow({top: innerShadow, bottom: innerShadow})}
+              onTopReached={() => setShadow({top: '', bottom: innerShadow})}
+              onBottomReached={() => setShadow({top: innerShadow, bottom: ''})}
+            >
+              <Stack
+                gap='xs'
+                pb={stackPadding}
+                px={stackPadding}
+              >
+                <TextInput 
+                  label="Live environment URL" 
+                  placeholder="e.g. 'https://tcgdigital.com'"
+                  key={form.key('targetUrl')}
+                  {...form.getInputProps('targetUrl')}
+                  />
+                <TextInput 
+                  label="Username"
+                  placeholder="e.g. 'admin'"
+                  key={form.key('auth.username')}
+                  {...form.getInputProps('auth.username')}
+                  />
+                <PasswordInput
+                  label="Password"
+                  placeholder=""
+                  key={form.key('auth.password')}
+                  {...form.getInputProps('auth.password')}
+                />
+                <TagsInput 
+                  label= "Cookie Keys (press enter to add key)"
+                  placeholder=""
+                  key={form.key('cookieKeys')}
+                  {...form.getInputProps('cookieKeys')}
+                />
+                <Select 
+                  label="Cookie application method"
+                  data={[
+                    { label: 'Current Tab', value: ApplyMethod.TAB },
+                    { label: 'Fixed URL', value: ApplyMethod.URL, disabled: true }
+                  ]}
+                  allowDeselect={false}
+                  key={form.key('applyMethod')}
+                  {...form.getInputProps('applyMethod')}
+                />
+                <NumberInput
+                  label= "Refresh (ms)"
+                  placeholder="e.g. '3000' <-- 3s"
+                  key={form.key('refresh')}
+                  {...form.getInputProps('refresh')}
+                />
+              </Stack>
+            </ScrollArea>
+            <Center
+              py='xs'
+              style={{
+                boxShadow: shadow.bottom,
+                zIndex: 1 // so drop shadows show above dropdown boxes in scroll area
+              }}
+            >
+              <Button 
+                type="submit"
+              >
+                Save
+              </Button>
+            </Center>
           </Stack>
-          <Center p="lg">
-            <Button type="submit">
-              Save
-            </Button>
-          </Center>
         </form>
-      </Stack>
     </Modal>
   );
 }
