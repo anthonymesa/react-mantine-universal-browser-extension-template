@@ -1,24 +1,32 @@
 import { create } from "zustand";
+import browser from 'webextension-polyfill';
+import { runInitLog } from "./background";
 
 export const enum ApplyMethod {
   URL = 'url',
   TAB = 'tab'
 }
 
-interface AuthDetails {
-  username: string,
-  password: string
+export interface AuthDetails {
+  username: string;
+  password: string;
+  uSelector: string;
+  sSelector: string;
+  pSelector: string;
 }
 
 export const defaultSettingsForm: SettingsForm = {
   targetUrl: '',
   applyMethod: ApplyMethod.TAB,
   auth: {
+    uSelector: 'input[name="username"]',
+    pSelector: 'input[name="password"]',
+    sSelector: 'button[type="submit"]',
     username: '',
-    password: ''
+    password: '',
   },
   cookieKeys: [],
-  refresh: 3000,
+  refresh: 0,
   domain: ''
 }
 
@@ -37,18 +45,29 @@ export interface SettingsForm extends Record<string, unknown> {
 
 interface SettingsStore {
   opened: boolean;
-  settings: SettingsForm, 
+  settings: SettingsForm;
 
-  toggleModal: () => void;
-  setSettingsForm: (f: SettingsForm) => void;
+  saveSettings: (s: SettingsForm) => void;
+  openSettings: () => void;
+  loadSettings: (s: SettingsForm) => void;
+  cancelSettings: () => void;
 }
+
+export const saveToLocalStorage = (v: SettingsForm) => browser.storage.local.set(v);
 
 export const useSettingsStore = create<SettingsStore>((set) => ({
   opened: false,
   settings: defaultSettingsForm,
 
-  toggleModal: () => set((store) => ({ opened: !store.opened })),
-  setSettingsForm: (f) => set((store) => ({ 
-    settings: f
-  }))
+  saveSettings: (settings) => {
+    saveToLocalStorage(settings);
+    set((store) => ({ settings, opened: false }));
+    runInitLog();
+  },
+  openSettings: () => set((store) => ({ opened: true })),
+  loadSettings: (settings) => {
+    set((store) => ({ settings }))
+    runInitLog();
+  },
+  cancelSettings: () => set((store) => ({ opened: false }))
 }))

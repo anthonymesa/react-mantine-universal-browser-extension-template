@@ -31,9 +31,10 @@ export default defineConfig({
           "tabs",
           "storage",
           "alarms",
+          "scripting",
           "<all_urls>",
           "activeTab",
-          "webNavigation"
+          "webNavigation",
         ]
       },
     }),  

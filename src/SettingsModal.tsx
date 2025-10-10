@@ -1,41 +1,46 @@
-import { Button, Center, Divider, Modal, NumberInput, PasswordInput, ScrollArea, Select, Stack, TagsInput, TextInput } from "@mantine/core";
-import { ApplyMethod, SettingsForm, useSettingsStore } from "./SettingsStore";
+import { Button, Center, Modal, NumberInput, PasswordInput, ScrollArea, Select, Stack, TagsInput, TextInput } from "@mantine/core";
+import { ApplyMethod, useSettingsStore } from "./SettingsStore";
 import { useForm } from "@mantine/form";
 import isUrlHttp from "is-url-http";
-import browser from "webextension-polyfill";
 import { useEffect, useState } from "react";
 
+const scrollWidth = '0.25rem'
+const stackPadding = 'md'
+const innerShadow = '0px 0px 0.5rem -0.25rem gray'
+
 function SettingsModal() {
-  const s = useSettingsStore();
-  
-  const innerShadow = '0px 0px 0.5rem -0.25rem gray'
+  const { settings, opened, cancelSettings, saveSettings } = useSettingsStore();
+
   const [ shadow, setShadow ] = useState({ top: '', bottom: innerShadow})
 
-  const form = useForm<typeof s.settings>({
+  const form = useForm<typeof settings>({
     mode: 'uncontrolled',
-    initialValues: s.settings,
+    initialValues: settings,
     validate: {
       targetUrl: (v) => (
         !/(http|https)/.test(v)
           ? 'HTTP protocol required'
           : isUrlHttp(v) ? null : 'Invalid URL'
       ),
+      refresh: (v) => (
+        v < 0 
+          ? 'Positive value required. 0 disables refresh.'
+          : v > 360000
+            ? 'Max value is 360000.'
+            : null
+      )
     },
   });
-
+  
+  // keeps form in synch with settings
   useEffect(() => {
-    form.setValues(s.settings);
-  }, [s.settings]);
-
-  const saveToLocalStorage = (v: SettingsForm) => browser.storage.local.set(v);
-
-  const scrollWidth = '0.25rem'
-  const stackPadding = 'md'
+    form.setValues(settings);
+  }, [settings])
 
   return (
     <Modal 
-      opened={s.opened} 
-      onClose={s.toggleModal} 
+      opened={opened} 
+      onClose={cancelSettings} 
       title="Settings"
       fullScreen
       styles={{
@@ -49,9 +54,7 @@ function SettingsModal() {
     >
         <form 
           onSubmit={form.onSubmit((values) => {
-            s.setSettingsForm(values);
-            saveToLocalStorage(values);
-            s.toggleModal();
+            saveSettings(values);
           })}
         >
           <Stack 
@@ -80,13 +83,31 @@ function SettingsModal() {
                   placeholder="e.g. 'https://tcgdigital.com'"
                   key={form.key('targetUrl')}
                   {...form.getInputProps('targetUrl')}
-                  />
+                />
+                <TextInput 
+                  label="Username DOM Selector"
+                  placeholder="e.g. #username"
+                  key={form.key('auth.uSelector')}
+                  {...form.getInputProps('auth.uSelector')}
+                />
+                <TextInput 
+                  label="Password DOM Selector" 
+                  placeholder="e.g. #password"
+                  key={form.key('auth.pSelector')}
+                  {...form.getInputProps('auth.pSelector')}
+                />
+                <TextInput 
+                  label="Submit DOM Selector" 
+                  placeholder="e.g. #submit"
+                  key={form.key('auth.sSelector')}
+                  {...form.getInputProps('auth.sSelector')}
+                />
                 <TextInput 
                   label="Username"
                   placeholder="e.g. 'admin'"
                   key={form.key('auth.username')}
                   {...form.getInputProps('auth.username')}
-                  />
+                />
                 <PasswordInput
                   label="Password"
                   placeholder=""
@@ -111,6 +132,8 @@ function SettingsModal() {
                 />
                 <NumberInput
                   label= "Refresh (ms)"
+                  allowNegative={false}
+                  max={360001}
                   placeholder="e.g. '3000' <-- 3s"
                   key={form.key('refresh')}
                   {...form.getInputProps('refresh')}

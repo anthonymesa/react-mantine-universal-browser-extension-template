@@ -1,13 +1,12 @@
-import { ActionIcon, Box, Button, Card, Center, Container, Divider, Group, List, Loader, Modal, ScrollArea, Stack, Text, ThemeIcon } from "@mantine/core";
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ActionIcon, Button, Card, Center, Divider, Group, List, Loader, ScrollArea, Stack, Text, ThemeIcon } from "@mantine/core";
+import { useEffect, } from "react";
 //@ts-ignore
 import browser from 'webextension-polyfill';
 import { ConnectionStatus, usePopupStore } from "./PopupStore";
-import { defaultSettingsForm, isSettings, SettingsForm, useSettingsStore } from "./SettingsStore";
+import { useSettingsStore } from "./SettingsStore";
 import SettingsModal from "./SettingsModal";
-import styled from "styled-components";
 import { FiMenu, FiTarget } from "react-icons/fi";
-import { BackendMsg } from "./background";
+import { BackendMsg, runInitLog } from "./background";
 
 const SCALE = 2;
 const GR = 1.618;
@@ -25,14 +24,17 @@ const iconColors = {
   [ConnectionStatus.NULL]: 'gray',
 }
 
+let didInit = false;
+let timer: any = 0;
+
 function ConnectionStatusWidget() {
-  const p = usePopupStore();
+  const { connectionStatus } = usePopupStore();
 
   const StatusStateIcon = () => (
-    p.connectionStatus === ConnectionStatus.LOADING 
+    connectionStatus === ConnectionStatus.LOADING 
       ? <Loader size='sm' color='white'/>
       //@ts-ignore
-      : <ThemeIcon size='sm' color={iconColors[p.connectionStatus]}><FiTarget /></ThemeIcon>
+      : <ThemeIcon size='sm' color={iconColors[connectionStatus]}><FiTarget /></ThemeIcon>
     )
 
   return (
@@ -43,10 +45,10 @@ function ConnectionStatusWidget() {
 }
 
 function MenuButton() {
-  const s = useSettingsStore();
+  const { openSettings } = useSettingsStore();
 
   return (
-    <ActionIcon variant='transparent' color='white' h={`1rem`} onClick={s.toggleModal}>
+    <ActionIcon variant='transparent' color='white' h={`1rem`} onClick={openSettings}>
       {/* @ts-ignore */}
       <FiMenu />
     </ActionIcon>
@@ -54,41 +56,37 @@ function MenuButton() {
 }
 
 function StatusBanner() {
-  const p = usePopupStore();
-  const s = useSettingsStore();
-  const timer = useRef<number | null>(0);
+  const { setConnectionStatus, connectionStatus, statusMsg } = usePopupStore();
+  const { settings: { targetUrl, refresh }} = useSettingsStore();
 
-  const handleConnectionStatusResponse = (res: any) => {
-    p.setConnectionStatus(res?.status, res?.message ? `: ${res.message}` : '');
-  }
-
-  const handleConnectionStatusError = (e: Error) => {
-    p.setConnectionStatus(ConnectionStatus.UNAVAILABLE, `: ${e?.message ?? 'Unknown error'}`);
-  }
-
-  const handleConnectionStatusFinally = () => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = window.setTimeout(getStatus, s.settings.refresh);
-  }
-
-  const getConnectionStatus = () => browser.runtime.sendMessage({ 
+  const getConnectionStatus = (targetUrl: string) => browser.runtime.sendMessage({ 
     type: BackendMsg.GET_CONNECTION_STATUS, 
-    url: s.settings.targetUrl
-  }).then(handleConnectionStatusResponse)
-    .catch(handleConnectionStatusError)
-    .finally(handleConnectionStatusFinally);
+    targetUrl
+  })
 
-  async function getStatus() {
-    p.setConnectionStatus(ConnectionStatus.LOADING, '');
-    getConnectionStatus();
-  };
+  const getStatus = async () => {
+    setConnectionStatus(ConnectionStatus.LOADING, '');
+
+    try {
+      const res = await getConnectionStatus(targetUrl) as {ok: boolean, message: string, status: ConnectionStatus};
+      setConnectionStatus(res?.status, res?.message ? `: ${res.message}` : '');
+    } catch (e: any) {
+      setConnectionStatus(ConnectionStatus.UNAVAILABLE, `: ${e?.message ?? 'Unknown error'}`);
+    }
+
+    if (timer) clearTimeout(timer);
+    timer = window.setTimeout(getStatus, refresh);
+  }
 
   useEffect(() => {
-    if (s.settings.targetUrl) getStatus();
+    if (!targetUrl || refresh <= 0) return;
+
+    getStatus();
+
     return () => { 
-      if (timer.current) clearTimeout(timer.current); 
+      if (timer) clearTimeout(timer); 
     };
-  }, [s.settings]);
+  }, [refresh, targetUrl]);
 
   return (
     <Group 
@@ -108,61 +106,33 @@ function StatusBanner() {
           flexGrow: "1" 
         }}
       >
-        { `${p.connectionStatus}${p.statusMsg}` }
+        { `${connectionStatus}${statusMsg}` }
       </Text>
       <MenuButton />
     </Group>
   )
 }
 
+const handleLogUpdate = (msg: any, sender: any): false => {
+  if (msg?.type !== BackendMsg.UPDATE_LOG) return false;
+  usePopupStore.getState().appendLog(msg?.entry);
+  return false;
+};
+
 function PopupContent() {
-  const p = usePopupStore();
-  const s = useSettingsStore();
-
-  const handleSignalApplyCookiesResponse = () => { 
-    p.setApplyingCookies(false); 
-  };
-
-  const signalApplyCookies = () => browser.runtime.sendMessage({ 
-    type: BackendMsg.APPLY_COOKIES,
-    settings: s.settings
-  }).then(handleSignalApplyCookiesResponse);
-
-  const handleApplyCookies = () => {
-    p.clearLog();
-    p.setApplyingCookies(true);
-    signalApplyCookies();
-  };
-
-  // do not expect this to send a response back, does not need to be tracked for asyncronous update.
-  const handleLogUpdate = (msg: any, sender: any): false => {
-    if (msg?.type !== BackendMsg.UPDATE_LOG) return false;
-    p.appendLog(msg?.entry);
-    return false;
-  };
+  const { log, applyingCookies, beginApplyCookies } = usePopupStore();
 
   const addHandleLogUpdateListener = () => browser.runtime.onMessage.addListener(handleLogUpdate);
   const removeHandleLogUpdateListener = () => browser.runtime.onMessage.removeListener(handleLogUpdate);
-  const loadStateFromStore = () => browser.storage.local.get(null).then((values) => {
-    if (!isSettings(values)) {
-      p.appendLog('New store. Initializing...');
-      s.setSettingsForm(defaultSettingsForm);
-      return;
-    }
-    s.setSettingsForm(values as SettingsForm)
-  });  
 
   useEffect(() => {
-    p.appendLog('Loading...')
-    loadStateFromStore().then(() => {
-      p.appendLog('Done.')
-    })
+    if (didInit) return;
     addHandleLogUpdateListener();
-
+    didInit = true;
     return () => {
       removeHandleLogUpdateListener();
     }
-  }, [])
+  }, []);
 
   return (
     <>
@@ -206,7 +176,7 @@ function PopupContent() {
                   }
                 }}
               >
-                { p.log.map((each, idx) => (
+                { log.map((each, idx) => (
                   <List.Item 
                   key={idx}
                   >
@@ -230,8 +200,8 @@ function PopupContent() {
             pb='xs'
             >
             <Button 
-              loading={p.applyingCookies} 
-              onClick={handleApplyCookies}
+              loading={applyingCookies} 
+              onClick={beginApplyCookies}
               color={"rgb(45 196 237)"}
               >
               Apply Cookies
