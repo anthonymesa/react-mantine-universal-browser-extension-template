@@ -161,54 +161,63 @@ const applyCookiesListener: browser.Runtime.OnMessageListenerCallback = async (m
   cleanupListeners();
   appendLog('Submitting login form.')
 
-  const setValue = (el: HTMLInputElement, val: string) => {
-    if (!el) return;
-    el.focus();
-    el.value = val;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    el.blur();
-  }
-
   let scriptSuccess = false;
   let scriptError: Error | null = null;
 
-  const uSel = auth.uSelector;
-  const pSel = auth.pSelector;
-  const subSel = auth.sSelector;
+  function submitLoginForm(uSel: string, pSel: string, subSel: string, username: string, password: string) {
+    const setValue = (el: HTMLInputElement, val: string) => {
+      if (!el) return;
+      el.focus();
+      el.value = val;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.blur();
+    }
 
-  const injectionCode = `
-    (() => {
+    let els = [];
+    let u, p, sub = null;
+    try {
+      u = document.querySelector(uSel);
+      p = document.querySelector(pSel);
+      sub = document.querySelector(subSel);
+    } catch (e: any) {
+      return JSON.stringify(e.message);
+    }
 
-      let els = [];
-      try {
-        const u = document.querySelector('${uSel}');
-        const p = document.querySelector('${pSel}');
-        const sub = document.querySelector('${subSel}');
+    els = [
+      { sel: uSel, el: u },
+      { sel: pSel, el: p },
+      { sel: subSel, el: sub }
+    ]
 
-        els = [
-          { sel: '${uSel}', el: u },
-          { sel: '${pSel}', el: p },
-          { sel: '${subSel}', el: sub }
-        ]
-      } catch (e) {
-        return JSON.stringify(e.message);
-      }
+    if (els.some((e) => e.el == null)) {
+      const invalidSelectors = els.filter((e) => !e.el).map((e) => e.sel);
+      return "Could not find element with selector(s) '" + invalidSelectors.join("', '") + "'";
+    }
 
-      if (els.some((e) => e.el == null)) {
-        const invalidSelectors = els.filter((e) => !e.el).map((e) => \`'\${e.sel}'\`);
-        return 'Could not find element with selector(s) ' + invalidSelectors.join(', ');
-      }
+    setValue(u as HTMLInputElement, username);
+    setValue(p as HTMLInputElement, password);
+    (sub as HTMLInputElement).click();
 
-      // // (u as HTMLInputElement).value = ${JSON.stringify('')};
-      // // (p as HTMLInputElement).value = ${JSON.stringify('')};
-      // // (sub as HTMLInputElement).click();
+    return;
+  }
 
-      // return;
-    })()
-  `;
+  // stringify the function and the arguments we need to pass to the function so it
+  // can be called in its own scope in the new tab.
+  const submitLoginScript = `(
+    ${submitLoginForm.toString()}
+  )(
+    '${auth.uSelector}', 
+    '${auth.pSelector}', 
+    '${auth.sSelector}', 
+    '${auth.username}', 
+    '${auth.password}'
+  )`;
 
-  const injectLoginCredentialsAndSubmit = () => browser.tabs.executeScript(newTab.id, { code: injectionCode, 'allFrames': true });
+  const injectLoginCredentialsAndSubmit = () => browser.tabs.executeScript(newTab.id, { 
+    code: submitLoginScript, 
+    allFrames: true 
+  });
 
   try {
     appendLog('Injecting script into tab...')
@@ -231,7 +240,7 @@ const applyCookiesListener: browser.Runtime.OnMessageListenerCallback = async (m
 
   appendLog('Submitted login.');
 
-  cleanupTab();
+  //cleanupTab();
   sendResponse({});
   return true;
 }
