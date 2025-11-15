@@ -1,5 +1,5 @@
 import { Button, Center, Modal, NumberInput, PasswordInput, ScrollArea, Select, Stack, TagsInput, TextInput } from "@mantine/core";
-import { ApplyMethod, useSettingsStore } from "./SettingsStore";
+import { ApplyMethod, AuthMethod, useSettingsStore } from "./SettingsStore";
 import { useForm } from "@mantine/form";
 import isUrlHttp from "is-url-http";
 import { useEffect, useState } from "react";
@@ -78,42 +78,62 @@ function SettingsModal() {
                 pb={stackPadding}
                 px={stackPadding}
               >
+                <Select 
+                  label="Authentication Method"
+                  data={[
+                    { label: 'Form login', value: AuthMethod.FORM, disabled: true },
+                    { label: 'Fetch (POST)', value: AuthMethod.FETCH }
+                  ]}
+                  allowDeselect={false}
+                  key={form.key('authMethod')}
+                  {...form.getInputProps('authMethod')}
+                />
                 <TextInput 
                   label="Live environment URL" 
                   placeholder="e.g. 'https://tcgdigital.com'"
                   key={form.key('targetUrl')}
                   {...form.getInputProps('targetUrl')}
                 />
-                <TextInput 
-                  label="Username DOM Selector"
-                  placeholder="e.g. #username"
-                  key={form.key('auth.uSelector')}
-                  {...form.getInputProps('auth.uSelector')}
-                />
-                <TextInput 
-                  label="Password DOM Selector" 
-                  placeholder="e.g. #password"
-                  key={form.key('auth.pSelector')}
-                  {...form.getInputProps('auth.pSelector')}
-                />
-                <TextInput 
-                  label="Submit DOM Selector" 
-                  placeholder="e.g. #submit"
-                  key={form.key('auth.sSelector')}
-                  {...form.getInputProps('auth.sSelector')}
-                />
-                <TextInput 
-                  label="Username"
-                  placeholder="e.g. 'admin'"
-                  key={form.key('auth.username')}
-                  {...form.getInputProps('auth.username')}
-                />
-                <PasswordInput
-                  label="Password"
-                  placeholder=""
-                  key={form.key('auth.password')}
-                  {...form.getInputProps('auth.password')}
-                />
+                {authMethod === AuthMethod.FORM && (
+                  <>
+                    <TextInput 
+                      label="Username DOM Selector"
+                      placeholder="e.g. #username"
+                      key={form.key('auth.uSelector')}
+                      {...form.getInputProps('auth.uSelector')}
+                    />
+                    <TextInput 
+                      label="Password DOM Selector" 
+                      placeholder="e.g. #password"
+                      key={form.key('auth.pSelector')}
+                      {...form.getInputProps('auth.pSelector')}
+                    />
+                    <TextInput 
+                      label="Submit DOM Selector" 
+                      placeholder="e.g. #submit"
+                      key={form.key('auth.sSelector')}
+                      {...form.getInputProps('auth.sSelector')}
+                    />
+                    <TextInput 
+                      label="Username"
+                      placeholder="e.g. 'admin'"
+                      key={form.key('auth.username')}
+                      {...form.getInputProps('auth.username')}
+                    />
+                    <PasswordInput
+                      label="Password"
+                      placeholder=""
+                      key={form.key('auth.password')}
+                      {...form.getInputProps('auth.password')}
+                    />
+                  </>
+                )}
+
+                {authMethod === AuthMethod.FETCH && (
+                  <>
+                    
+                  </>
+                )}
                 <TagsInput 
                   label= "Cookie Keys (press enter to add key)"
                   placeholder=""

@@ -1,6 +1,6 @@
 import browser from 'webextension-polyfill';
 import { ConnectionStatus, usePopupStore } from './PopupStore';
-import { AuthDetails, SettingsForm, useSettingsStore } from './SettingsStore';
+import { AuthDetails, AuthMethod, useSettingsStore } from './SettingsStore';
 import {parse} from 'tldts';
 import { useLayoutEffect, useRef } from 'react';
 
@@ -41,6 +41,9 @@ export interface BrowserMessage {
   type: BackendMsg;
   targetUrl: string;
   auth: AuthDetails;
+  postLoginUrl: string;
+  cookieKeys: [];
+  authMethod: AuthMethod;
 }
 
 browser.runtime.onStartup.addListener(() => {
@@ -78,18 +81,45 @@ function waitUntil(check: () => boolean, interval = 50) {
     }, interval);
   });
 }
-// listen for when the user chooses to begin the process to apply 
-// cookies to the browser. 
-//@ts-ignore
-const applyCookiesListener: browser.Runtime.OnMessageListenerCallback = async (msg: BrowserMessage, _sender: any, sendResponse: any) => {
-  const { auth, targetUrl } = msg;
-  
+
+
+const getCookiesViaFormLogin = async (msg: unknown, _sender: any, sendResponse: any) => {
+
+  if (['type', 'authMethod'] in msg) {
+
+  }
+  if (!(msg?.type === BackendMsg.APPLY_COOKIES && msg?.authMethod === AuthMethod.FORM)) return;
+
+  const { auth, targetUrl, postLoginUrl, cookieKeys } = msg;
+
+  // Handle error checking with early returns.
+
   // early return if targetUrl invalid
   if (!stringExists(targetUrl)) {
     appendLog(`Please set 'Live Environment URL' in settings.`);
     return false;
   }
 
+  if (!cookieKeys || !Array.isArray(cookieKeys) || cookieKeys.length === 0) {
+    appendLog(`Cookies list is empty. Add keys in settings.`)
+    return false;
+  }
+
+  // Attempt to parse the domain from the settings url. This gets
+  // passed as a mask to the tab scripts and listeners, so if this is invalid
+  // then return in error.
+
+  let domain = '';
+  try {
+    const url = parse(targetUrl as string).domain;
+    if (url) domain = url;
+  } catch (e: any) {
+    appendLog(`Could not determine domain because ${e.message}`)
+    return false;
+  }
+
+  // Open a new tab to the login page
+  
   appendLog(`Fetching cookies...`)
   appendLog(`Opening new tab at ${targetUrl}.`);
   let newTab: browser.Tabs.Tab;
@@ -99,68 +129,74 @@ const applyCookiesListener: browser.Runtime.OnMessageListenerCallback = async (m
     appendLog(`Failed to apply cookies because ${e.message}`);
     return false;
   }
-  
+
   const cleanupTab = () => {
     browser.tabs.remove(newTab.id as number);
   }
+
+  // After opening the new tab, wait until both the tab loading and the
+  // network calls are complete so that the page has the correct content before 
+  // trying to grab the form elements
+
+  const waitUntilTabAvailable = async () => {
+    const networkFilter = { url: [{ hostContains: domain }] };
+
+    let postLoginNetworkCallComplete = false;
+    let postLoginTabLoadingComplete = false;
+    let postLoginNetworkCallError: Error | null = null;
+
+    let postLoginTabListener = (...[id, options]: OnUpdatedTabsListenerArgs) => {
+      const status = options?.status;
+      if (id !== newTab.id || !validStatus(status) || status !== 'complete') return;
+      postLoginTabLoadingComplete = true;
+    }
     
-  let networkCallComplete = false;
-  let tabLoadingComplete = false;
-  let networkCallError: Error | null = null;
-  let updatedListener = (...[id, options]: OnUpdatedTabsListenerArgs) => {
-    const status = options?.status;
-    if (id !== newTab.id || !validStatus(status) || status !== 'complete') return;
-    tabLoadingComplete = true;
-    appendLog('Tab loaded.');
+    let postLoginNetworkErrorListener = (...[details]: OnNetworkErrorListenerArgs) => {
+      if (details.tabId !== newTab.id) return;
+      //@ts-ignore
+      postLoginNetworkCallError = new Error(details.error);
+    }
+
+    let postLoginNetworkListener = (...[details]: OnNetworkCompletedListenerArgs) => {
+      if (details.tabId !== newTab.id) return;
+      postLoginNetworkCallComplete = true;
+    }
+
+    const cleanupPostLoginListeners = () => {
+      browser.tabs.onUpdated.removeListener(postLoginTabListener);
+      browser.webNavigation.onErrorOccurred.removeListener(postLoginNetworkErrorListener);
+      browser.webNavigation.onCompleted.removeListener(postLoginNetworkListener);
+    }
+
+    browser.tabs.onUpdated.addListener(postLoginTabListener);
+    browser.webNavigation.onCompleted.addListener(postLoginNetworkErrorListener, networkFilter);
+    browser.webNavigation.onCompleted.addListener(postLoginNetworkListener, networkFilter);
+    
+    await waitUntil(() => !!postLoginNetworkCallError || (postLoginTabLoadingComplete && postLoginNetworkCallComplete));
+
+    const postLoginNetworkCallErrorMessage = (postLoginNetworkCallError as unknown as Error)?.message;
+
+    cleanupPostLoginListeners();
+
+    if (postLoginNetworkCallErrorMessage) {
+      throw new Error(`Encountered a network error: ${postLoginNetworkCallErrorMessage.split('_').slice(1).join(' ')}`);
+    }
   }
   
-  let networkErrorListener = (...[details]: OnNetworkErrorListenerArgs) => {
-    if (details.tabId !== newTab.id) return;
-    //@ts-ignore
-    networkCallError = new Error(details.error);
-  }
-
-  let networkCompleteListener = (...[details]: OnNetworkCompletedListenerArgs) => {
-    if (details.tabId !== newTab.id) return;
-    networkCallComplete = true;
-    appendLog('Network call complete');
-  }
-
-  const cleanupListeners = () => {
-    browser.tabs.onUpdated.removeListener(updatedListener);
-    browser.webNavigation.onErrorOccurred.removeListener(networkErrorListener);
-    browser.webNavigation.onCompleted.removeListener(networkCompleteListener);
-  }
-
-  let domain = '';
   try {
-    const url = parse(newTab.url as string).domain;
-    if (url) domain = url;
+    await waitUntilTabAvailable();
   } catch (e: any) {
-    appendLog(`Could not determine domain because ${e.message}`);
-    return false;
-  }
-
-  const networkFilter = { url: [{ hostContains: domain }] };
-
-  browser.tabs.onUpdated.addListener(updatedListener);
-  browser.webNavigation.onErrorOccurred.addListener(networkErrorListener, networkFilter);
-  browser.webNavigation.onCompleted.addListener(networkCompleteListener, networkFilter);
-
-  await waitUntil(() => !!networkCallError || (tabLoadingComplete && networkCallComplete));
-
-  const networkErrorMsg = (networkCallError as unknown as Error)?.message;
-  if (networkErrorMsg) {
-    appendLog(`Could not reach ${targetUrl} because ${networkErrorMsg.split('_').slice(1).join(' ')}`)
-    cleanupListeners();
+    appendLog(e.message);
+    appendLog('Login failed.');
     cleanupTab();
     return false;
   }
 
-  appendLog('Success.');
-  cleanupListeners();
   appendLog('Submitting login form.')
 
+  // Send a script to the new tab that will get the dom elements we need, inject the login 
+  // details and submit the login form.
+  
   let scriptSuccess = false;
   let scriptError: Error | null = null;
 
@@ -204,6 +240,11 @@ const applyCookiesListener: browser.Runtime.OnMessageListenerCallback = async (m
 
   // stringify the function and the arguments we need to pass to the function so it
   // can be called in its own scope in the new tab.
+ 
+  // This creates an immediately invoked function expression kindof, by stringifying
+  // the function itself, and passing our required args to it by baking the argument
+  // values into the string that we will pass to the tab script executor
+
   const submitLoginScript = `(
     ${submitLoginForm.toString()}
   )(
@@ -219,6 +260,8 @@ const applyCookiesListener: browser.Runtime.OnMessageListenerCallback = async (m
     allFrames: true 
   });
 
+  // inject the script and wait until the script is successful or an error occurs
+  
   try {
     appendLog('Injecting script into tab...')
     const res = await injectLoginCredentialsAndSubmit();
@@ -238,47 +281,95 @@ const applyCookiesListener: browser.Runtime.OnMessageListenerCallback = async (m
     return false;
   }
 
+  // Login has completed, which likely caused a new navigation, so wait again
+  // until the tab has loaded completely and the navigation calls are complete
+  // before attempting to retrieve the cookies
+
   appendLog('Submitted login.');
 
-  //cleanupTab();
+  try {
+    await waitUntilTabAvailable();
+    appendLog('Login success.');
+  } catch (e: any) {
+    appendLog(e.message);
+    appendLog('Login failed.');
+    cleanupTab();
+    return false;
+  }
+
+  // after login, we may want to redirect to another page if it is relevant to
+  // our needs, such as, maybe we need the cookie after login, plus a further
+  // cookie from an application hosted at a subpath. So if required, navigate and
+  // do the wait process again.
+
+  if (postLoginUrl) {
+    appendLog(`Navigating to post-login redirect: ${postLoginUrl}`)
+    await browser.tabs.update(newTab.id, { url: postLoginUrl })
+    await waitUntilTabAvailable();
+  }
+
+  // Get the cookies from the store of the tab we logged in to, and grab those
+  // cookies that we want whose keys were listed in the settings. We will get these
+  // and apply them to the current tab that the user executed the command on (not the login tab)
+
+  const { cookieStoreId } = await browser.tabs.get(newTab.id as number).catch(() => null) as browser.Tabs.Tab;
+
+  appendLog(`Waiting for cookies: ${cookieKeys.join(', ')}...`);
+
+  const wanted = new Set((cookieKeys || []));
+  const found = new Set();
+
+  const cookies = await browser.cookies.getAll(cookieStoreId ? { domain, storeId: cookieStoreId } : { domain }) ?? [];
+  cookies.forEach((c) => {
+    //if (wanted.has(c.name)) found.add(c.name);
+  })
+
+  const missing = [...wanted.values().toArray()].filter(n => !found.has(n));
+
+  console.log(missing);
+
+  cleanupTab();
   sendResponse({});
   return true;
 }
 
-//@ts-ignore
-const connectionStatusListener: browser.Runtime.OnMessageListenerCallback = (msg: BrowserMessage, _sender: any, sendResponse: any) => {
-  const { targetUrl } = msg;
+// listen for when the user chooses to begin the process to apply 
+// cookies to the browser. 
+const getCookiesViaFetchLogin = async (msg: BrowserMessage, _sender: any, sendResponse: any) => {
+  if (!(msg?.type === BackendMsg.APPLY_COOKIES && msg?.authMethod === AuthMethod.FETCH)) return;
 
-  const signalConnectionSuccess = (res: Response) => {
-    if (!res.ok) throw new Error(`: ${res.status}`)
-    sendResponse({ ok: true, status: ConnectionStatus.ONLINE })
-  }
-  
-  const signalConnectionError =  (e: Error) => {
-    sendResponse({ ok: false, status: ConnectionStatus.UNAVAILABLE, message: `: ${e.message}` });
-  }
-  
-  if (stringExists(targetUrl)) {
-    fetch(targetUrl)
-    .then(signalConnectionSuccess)
-    .catch(signalConnectionError)
-  } else {
-    sendResponse({ ok: false, status: ConnectionStatus.UNAVAILABLE, message: ': No Target' });
-  }
+  const payload = {
+    data: 'a9bhOS9/gawoDEVrP9KfXdgIi0spWEyWdTYiKLwhpXVKaRoIruyhc1MM5+uC6TvSrdMT0N0T4tQ7Dd52p6askA==',
+  };
 
+  const casRequest = await fetch('https://mcube53.tcgdigital.com/home/casLogin', {
+    headers: {
+        accept: 'application/json, text/plain, */*',
+        'accept-language': 'en-GB,en-US;q=0.9,en;q=0.8',
+        'cache-control': 'no-cache',
+        pragma: 'no-cache',
+        'sec-ch-ua':
+            '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+        'sec-ch-ua-mobile': '?0',
+        'sec-ch-ua-platform': '"Linux"',
+        'sec-fetch-dest': 'empty',
+        'sec-fetch-mode': 'cors',
+        'sec-fetch-site': 'same-origin',
+        cookie: 'pnctest=1; adminaccess=WyJkZXZlbG9wbWVudCIsIm1hbmFnZW1lbnQiLCJzdXBlcnZpc2lvbiIsInNjaGVkdWxpbmciXQ==; audit=admin',
+        Referer: 'https://mcube53.tcgdigital.com/home/',
+        'Referrer-Policy': 'same-origin',
+        'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+    method: 'POST',
+  });
+
+  const casResponse = await casRequest.json();
+
+  console.log(casResponse);
+  sendResponse({});
   return true;
 }
 
-//@ts-ignore
-const onMessageListener: browser.Runtime.OnMessageListenerCallback = (msg: BrowserMessage, _sender, sendResponse) => {
-  switch(msg?.type) {
-    case BackendMsg.GET_CONNECTION_STATUS:
-      return connectionStatusListener(msg, _sender, sendResponse);
-    case BackendMsg.APPLY_COOKIES:
-      return applyCookiesListener(msg, _sender, sendResponse);
-    default: 
-      return false;
-  }
-}
-
-browser.runtime.onMessage.addListener(onMessageListener);
+browser.runtime.onMessage.addListener(getCookiesViaFormLogin);
+browser.runtime.onMessage.addListener(getCookiesViaFetchLogin);

@@ -7,6 +7,10 @@ export const enum ApplyMethod {
   TAB = 'tab'
 }
 
+export const enum AuthMethod {
+  FETCH = 'fetch',
+  FORM = 'form'
+}
 export interface AuthDetails {
   username: string;
   password: string;
@@ -18,6 +22,7 @@ export interface AuthDetails {
 export const defaultSettingsForm: SettingsForm = {
   targetUrl: '',
   applyMethod: ApplyMethod.TAB,
+  authMethod: AuthMethod.FORM,
   auth: {
     uSelector: 'input[name="username"]',
     pSelector: 'input[name="password"]',
@@ -27,7 +32,8 @@ export const defaultSettingsForm: SettingsForm = {
   },
   cookieKeys: [],
   refresh: 0,
-  domain: ''
+  domain: '',
+  postLoginUrl: '',
 }
 
 export function isSettings(obj: Object): obj is SettingsForm {
@@ -37,10 +43,12 @@ export function isSettings(obj: Object): obj is SettingsForm {
 export interface SettingsForm extends Record<string, unknown> {
   targetUrl: string;
   applyMethod: ApplyMethod;
+  authMethod: AuthMethod;
   auth: AuthDetails;
   cookieKeys: string[];
   refresh: number;
   domain: string;
+  postLoginUrl: string;
 }
 
 interface SettingsStore {
