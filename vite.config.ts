@@ -19,9 +19,9 @@ export default defineConfig({
         version: "1.0.0",
         description: "",
         manifest_version: 2,
-        background: {
-          scripts: ["src/background.ts"],
-        },
+        // background: {
+        //   scripts: ["src/background.ts"],
+        // },
         browser_action: {
           default_popup: "popup.html",
           default_title: "EzeDevAuth"
